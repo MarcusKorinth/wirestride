@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="452" viewBox="0 0 1200 452"
+     role="img" aria-labelledby="title description">
+  <title id="title">WireStride · Multi-hop SSH for Python</title>
+  <desc id="description">A Python controller sends jobs through a jump host to a Linux server.
+    The return path carries exit codes, output and files back to the controller.</desc>
+  <defs>
+    <!-- One rack unit, repeated at each hop. -->
+    <g id="unit" stroke="#0B1925" stroke-width="4" stroke-linejoin="round">
+      <path d="M-76 0 0 26 76 0V30L0 56-76 30Z" fill="#A2BCCB"/>
+      <path d="M-76 0 0 26V56L-76 30Z" fill="#F5F7EC"/>
+      <path d="M-76 0 0-26 76 0 0 26Z" fill="#A2BCCB"/>
+      <path d="M-61 20-41 27M14 37 40 28" stroke-linecap="round"/>
+      <circle cx="-16" cy="35" r="4" fill="#0B1925" stroke="none"/>
+      <path d="M51 23V32M60 20V29" stroke-linecap="round"/>
+    </g>
+    <g id="host">
+      <use href="#unit" y="12"/>
+      <use href="#unit" y="-19"/>
+      <path d="M-76-19 0-45 76-19 0 7Z" stroke="#0B1925" stroke-width="4" fill="#59E3BE" stroke-linejoin="round"/>
+    </g>
+  </defs>
+
+  <rect width="1200" height="452" rx="24" fill="#0B1925"/>
+  <g id="wordmark" font-family="Arial, Helvetica, sans-serif">
+    <text x="54" y="142" fill="#F5F7EC" font-size="118" letter-spacing="-6" font-weight="700">WireStride</text>
+    <text x="62" y="199" fill="#A2BCCB" font-size="34" font-weight="500">Multi-hop SSH for Python</text>
+  </g>
+
+  <!-- Show jobs heading out and their results returning to the caller. -->
+  <g id="route" fill="none" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <g id="outbound" stroke="#59E3BE">
+      <path d="M194 284H279M395 284H465Q485 284 499 270L623 146Q637 132 657 132H716"/>
+      <path d="M834 132H873Q893 132 907 146L1031 270Q1045 284 1065 284"/>
+      <path d="M431 270 445 284 431 298M961 223H984V200"/>
+    </g>
+    <g id="inbound" stroke="#FFAF68">
+      <path d="M194 332H254M424 332H482Q508 332 526 314L652 188Q664 176 682 176H739"/>
+      <path d="M817 176H847Q865 176 877 188L1003 314Q1021 332 1047 332H1065"/>
+      <path d="M244 318 230 332 244 346M912 244V223H933"/>
+    </g>
+  </g>
+  <g id="legend" text-anchor="middle" font-family="Consolas, 'Liberation Mono', monospace" font-size="34" font-weight="700">
+    <text x="337" y="295" fill="#59E3BE">JOBS</text>
+    <text x="338" y="343" fill="#FFAF68">RESULTS</text>
+  </g>
+
+  <g id="controller" stroke-linejoin="round">
+    <rect x="68" y="245" width="144" height="96" rx="10" stroke="#F5F7EC" stroke-width="7" fill="#0B1925"/>
+    <path d="M95 271 112 287 95 303M128 303H151" stroke="#59E3BE" stroke-width="7"
+          stroke-linecap="round" fill="none"/>
+    <path d="M60 348H114L120 354H160L166 348H220L232 357Q233 366 222 366H58Q47 366 48 357Z" fill="#A2BCCB"/>
+  </g>
+  <g id="jump" transform="translate(776 119)">
+    <use href="#host"/>
+    <path d="M-24-20H23M8-28 25-20 8-12" fill="none" stroke="#0B1925"
+          stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g id="target" transform="translate(1060 295)">
+    <use href="#host"/>
+    <path d="M-76-19 0-45 76-19 0 7Z" stroke="#0B1925" stroke-width="4" fill="#FFAF68" stroke-linejoin="round"/>
+    <path d="M-22-20 -7-12 22-27" stroke="#0B1925" stroke-width="5"
+          stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+  </g>
+  <g id="labels" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="700"
+     text-anchor="middle" fill="#F5F7EC">
+    <text x="140" y="414">Python</text>
+    <text x="776" y="238">Jump host</text>
+    <text x="1060" y="414">Target</text>
+  </g>
+</svg>

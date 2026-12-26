@@ -1,0 +1,117 @@
+[build-system]
+# Hatchling 1.32 defaults to Core Metadata 2.5, which Twine 6.2 cannot
+# validate yet. Keep release artifacts on Metadata 2.4 until that gate catches up.
+requires = ["hatchling>=1.25,<1.32"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wirestride"
+version = "0.4.0"
+description = "Run and monitor jobs over multi-hop SSH, automate interactive sessions and collect results with Python."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marcus Korinth" }]
+maintainers = [{ name = "Marcus Korinth" }]
+keywords = ["ssh", "paramiko", "multi-hop", "remote-execution", "automation", "network-capture"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Networking",
+  "Typing :: Typed",
+]
+dependencies = [
+  "paramiko>=5,<6",
+]
+
+[project.urls]
+Documentation = "https://github.com/MarcusKorinth/wirestride#readme"
+Homepage = "https://github.com/MarcusKorinth/wirestride"
+Repository = "https://github.com/MarcusKorinth/wirestride"
+Issues = "https://github.com/MarcusKorinth/wirestride/issues"
+Changelog = "https://github.com/MarcusKorinth/wirestride/blob/main/CHANGELOG.md"
+Security = "https://github.com/MarcusKorinth/wirestride/security/advisories"
+
+[project.scripts]
+wirestride-guardian = "wirestride.guardian:main"
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8.2,<9",
+  "pytest-cov>=5,<7",
+]
+integration = [
+  "pytest>=8.2,<9",
+  "docker>=7.1,<8",
+]
+dev = [
+  "build>=1.2,<2",
+  "mypy>=1.10,<2",
+  "ruff>=0.6,<1",
+  "twine>=5,<7",
+  "types-paramiko>=5,<6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wirestride"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "src/wirestride",
+  "tests",
+  "examples",
+  "docs",
+  "tools",
+  "scripts/pre_pr_check.py",
+  ".github/workflows/ci.yml",
+  ".github/pull_request_template.md",
+  "AGENTS.md",
+  "README.md",
+  "LICENSE",
+  "CHANGELOG.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+markers = [
+  "integration: tests that need containerized integration infrastructure",
+  "integration_ssh: tests that validate multi-hop SSH routes",
+  "integration_capture: tests that validate remote capture tooling",
+  "root_watchdog: watchdog ownership tests that require Linux UID 0",
+]
+
+[tool.coverage.run]
+source = ["wirestride"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.10"
+packages = ["wirestride"]
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+ignore_missing_imports = true
