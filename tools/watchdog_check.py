@@ -5,6 +5,7 @@ probe executes the installed script byte for byte, with two clients.
 """
 
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -14,10 +15,12 @@ from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread
 from unittest.mock import patch
 
+import pytest
+
 from tests.unit import test_supervision as suite
 
 
-def production(base: Path) -> None:
+def production(base: Path, pause: bool) -> None:
     root = base / "watchdog"
     root.mkdir(mode=0o700)
     original = suite.RemoteWatchdog.WATCHDOG_SCRIPT
@@ -26,6 +29,49 @@ def production(base: Path) -> None:
     shell = shutil.which("dash")
     assert shell
     rendezvous = Barrier(2, timeout=5)
+
+    def run_paused() -> None:
+        # Stop only the first unmodified child of this test. A second starter
+        # must preserve the live owner's lock throughout the scheduling delay.
+        children = []
+        lock = root / "watchdog-start.lock"
+
+        def launch() -> subprocess.Popen:
+            p = subprocess.Popen(
+                [shell, str(path), "start", str(root), "0.05"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            children.append(p)
+            return p
+
+        try:
+            first = launch()
+            assert suite._wait_for_watchdog_condition((lock / "pid").exists)
+            first.send_signal(signal.SIGSTOP)
+            try:
+                assert suite._wait_for_watchdog_condition(
+                    lambda: Path(f"/proc/{first.pid}/stat").read_text().rsplit(") ", 1)[1][0] == "T"
+                )
+                inode = lock.stat().st_ino
+                assert int((lock / "pid").read_text()) == first.pid
+                assert not (root / "watchdog.pid").exists()
+                second = launch()
+                time.sleep(5.4)
+                assert first.poll() is None and second.poll() is None
+                assert lock.stat().st_ino == inode
+                assert int((lock / "pid").read_text()) == first.pid
+                assert not suite._live_watchdog_processes(root)
+            finally:
+                first.send_signal(signal.SIGCONT)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                replies = [pool.submit(p.communicate, timeout=20) for p in children]
+                assert [r.result() for r in replies] == [(b"", b""), (b"", b"")]
+            assert [p.returncode for p in children] == [0, 0]
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=2)
 
     def start() -> None:
         rendezvous.wait()
@@ -38,10 +84,13 @@ def production(base: Path) -> None:
         assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), result
 
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            clients = [pool.submit(start) for _ in range(2)]
-            for client in clients:
-                client.result()
+        if pause:
+            run_paused()
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                clients = [pool.submit(start) for _ in range(2)]
+                for client in clients:
+                    client.result()
         pid = int((root / "watchdog.pid").read_text())
         assert suite._live_watchdog_processes(root) == {pid}
         assert int((root / "watchdog.lock/pid").read_text()) == pid
@@ -84,7 +133,7 @@ def staged(script: str, mode: str) -> str:
   fi""",
         )
     wait_for = "probe-retired" if mode == "handoff" else "fresh-loser-discard-paused"
-    delay = "sleep 5.4" if mode == "delayed" else ":"
+    delay = {"delayed": "sleep 5.4", "expired": "sleep 12.5"}.get(mode, ":")
     before(
         "    observed_lock_identity=$foreign_start_lock_candidate_identity\n"
         "    observed_starter_pid=$foreign_start_lock_candidate_pid\n"
@@ -160,14 +209,27 @@ def harness(base: Path, mode: str) -> None:
 
 if __name__ == "__main__":
     scenario = sys.argv[1]
-    count = {"production": 32, "natural": 32, "rollback": 4, "handoff": 4, "delayed": 1}[scenario]
+    count = {
+        "production": 32, "natural": 32, "rollback": 4, "handoff": 4,
+        "delayed": 3, "paused": 4, "expired": 1,
+    }[scenario]
     failures = 0
     for i in range(count):
         with TemporaryDirectory() as d:
             start_time = time.monotonic()
             try:
-                if scenario == "production":
-                    production(Path(d))
+                if scenario in ("production", "paused"):
+                    production(Path(d), scenario == "paused")
+                elif scenario == "expired":
+                    with pytest.raises(
+                        pytest.fail.Exception, match="Timed out waiting for winner publication"
+                    ) as error:
+                        harness(Path(d), scenario)
+                    print("Negative control:", error.value)
+                    reported = str(error.value).split(" after ", 1)[1].split("s;", 1)[0]
+                    assert float(reported) >= 12.0
+                    assert not suite._live_watchdog_processes(Path(d) / "watchdog")
+                    assert time.monotonic() - start_time < 20.0
                 else:
                     harness(Path(d), scenario)
             except Exception:
