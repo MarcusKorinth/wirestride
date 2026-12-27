@@ -20,7 +20,7 @@ import time
 import types
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
@@ -21208,7 +21208,9 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
                 "  owned_start_lock_candidate_identity=\n"
                 # Only one discard is held. The other starter may have to retry publication.
                 '  if mkdir -- "$root/fresh-loser-discard-claimed" 2>/dev/null; then\n'
-                "    printf '%s\\n' \"$$\" >\"$root/fresh-loser-discard-paused\"\n"
+                "    printf '%s\\n' \"$$\" >\"$root/fresh-loser-discard-paused.tmp\" || exit 75\n"
+                '    mv -- "$root/fresh-loser-discard-paused.tmp" '
+                '"$root/fresh-loser-discard-paused" || exit 75\n'
                 '    while [ ! -f "$root/release-fresh-loser-discard" ]; do\n'
                 "      sleep 0.01\n"
                 "    done\n"
@@ -21221,7 +21223,9 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
                 '"$root/hold-fresh-winner-postpublish-claimed" 2>/dev/null; then\n'
                 "    printf '%s\\n%s\\n' \"$$\" "
                 '"$acquired_start_lock_identity" '
-                '>"$root/fresh-winner-postpublish-paused"\n'
+                '>"$root/fresh-winner-postpublish-paused.tmp" || exit 75\n'
+                '    mv -- "$root/fresh-winner-postpublish-paused.tmp" '
+                '"$root/fresh-winner-postpublish-paused" || exit 75\n'
                 '    while [ ! -f "$root/release-fresh-winner-postpublish" ]; do\n'
                 "      sleep 0.01\n"
                 "    done\n"
@@ -21233,7 +21237,6 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
     script_path = _write_watchdog_script(root, script)
     command = [shell, script_path.as_posix(), "start", root.as_posix(), "0.05"]
     starters: list[subprocess.Popen[str]] = []
-    worker_pid: int | None = None
 
     def all_fresh_candidates_overlap() -> bool:
         candidate_paths = tuple(root.glob("watchdog-start.candidate.*"))
@@ -21254,26 +21257,38 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
         except OSError:
             return False
 
-    def winner_reached_postpublish_with_lock() -> bool:
+    # A peer can retire between observation and validation. The publisher then
+    # rolls back and retries. All phases share the original end-to-end budget.
+    start_limit = 12.0
+    start_lock = root / "watchdog-start.lock"
+
+    def wait_for_phase(phase: str, condition: Callable[[], bool]) -> None:
+        remaining = max(0.0, released_at + start_limit - time.monotonic())
+        if _wait_for_watchdog_condition(condition, timeout=remaining):
+            return
         try:
-            return len(
-                winner_postpublish_paused.read_text(encoding="utf-8").splitlines()
-            ) == 2
-        except OSError:
-            return False
+            lock_pid = (start_lock / "pid").read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            lock_pid = type(exc).__name__
+        statuses = {starter.pid: starter.poll() for starter in starters}
+        pytest.fail(
+            f"Timed out waiting for {phase} after {time.monotonic() - released_at:.2f}s; "
+            f"lock_pid={lock_pid}, starters={statuses}, "
+            f"entries={sorted(path.name for path in root.iterdir())}"
+        )
 
     try:
         if starter_count == 2:
             hold_winner_postpublish.touch()
-        starters = [
-            subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+        for _ in range(starter_count):
+            starters.append(
+                subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
             )
-            for _ in range(starter_count)
-        ]
         assert _wait_for_watchdog_condition(all_fresh_candidates_overlap, timeout=5.0)
         assert set(overlap_ready.read_text(encoding="utf-8").splitlines()) == {
             str(starter.pid) for starter in starters
@@ -21285,17 +21300,19 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
         # still resolving the start lock. The watchdog deliberately treats zombie
         # candidate owners as abandoned, so that test-only parent behavior can create
         # a false preserved-candidate race that does not exist for live callers.
-        with ThreadPoolExecutor(max_workers=starter_count) as executor:
+        with ThreadPoolExecutor(max_workers=starter_count) as executor, ExitStack() as unblock:
+            # Release test-only pauses before the executor waits for communicate()
+            # on a failed assertion. The outer cleanup runs after executor shutdown.
+            unblock.callback(release_overlap.touch)
+            unblock.callback(release_loser_discard.touch)
+            unblock.callback(release_winner_postpublish.touch)
             output_futures = [
                 executor.submit(starter.communicate, timeout=20) for starter in starters
             ]
             released_at = time.monotonic()
             release_overlap.touch()
             if starter_count == 2:
-                assert _wait_for_watchdog_condition(
-                    loser_discard_paused.exists,
-                    timeout=5.0,
-                )
+                wait_for_phase("loser quarantine", loser_discard_paused.exists)
                 loser_pid = int(loser_discard_paused.read_text(encoding="utf-8"))
                 assert loser_pid in {starter.pid for starter in starters}
                 assert next(
@@ -21307,20 +21324,13 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
                 )
                 assert len(cleanup_paths) == 1
                 assert cleanup_paths[0].is_dir()
-                assert _wait_for_watchdog_condition(
-                    winner_reached_postpublish_with_lock,
-                    timeout=5.0,
-                ), {
-                    "loser_pid": loser_pid,
-                    "starter_returncodes": {starter.pid: starter.poll() for starter in starters},
-                    "root_entries": sorted(path.name for path in root.iterdir()),
-                }
+                wait_for_phase("winner publication", winner_postpublish_paused.exists)
                 winner_pid_text, acquired_identity = (
                     winner_postpublish_paused.read_text(encoding="utf-8").splitlines()
                 )
                 winner_pid = int(winner_pid_text)
                 assert winner_pid != loser_pid
-                start_lock = root / "watchdog-start.lock"
+                assert winner_pid in {starter.pid for starter in starters}
                 held_lock_stat = start_lock.stat()
                 assert acquired_identity == (
                     f"{held_lock_stat.st_dev}:{held_lock_stat.st_ino}"
@@ -21330,10 +21340,7 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
                 )
                 assert not (root / "watchdog.pid").exists()
                 release_winner_postpublish.touch()
-                assert _wait_for_watchdog_condition(
-                    lambda: bool(_live_watchdog_processes(root)),
-                    timeout=5.0,
-                )
+                wait_for_phase("live worker", lambda: bool(_live_watchdog_processes(root)))
                 release_loser_discard.touch()
             outputs = [future.result(timeout=21) for future in output_futures]
         elapsed = time.monotonic() - released_at
@@ -21351,7 +21358,7 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
         )
         assert outputs == [("", "")] * starter_count
         # Catch synchronized retry cycling well before the production startup budget.
-        assert elapsed < 12.0
+        assert elapsed < start_limit
         worker_pid = int((root / "watchdog.pid").read_text(encoding="utf-8"))
         assert _live_watchdog_processes(root) == {worker_pid}
         assert int((root / "watchdog.lock" / "pid").read_text(encoding="utf-8")) == (
@@ -21389,11 +21396,7 @@ def test_remote_watchdog_concurrent_fresh_starts_publish_one_worker(
                 starter.kill()
                 starter.wait(timeout=2)
         _stop_watchdog_best_effort(shell, script_path, root)
-        if worker_pid is not None and Path(f"/proc/{worker_pid}").exists():
-            try:
-                os.kill(worker_pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        # A stopped worker's PID can already have been reused by another process.
         _kill_watchdog_processes(root)
 
 
